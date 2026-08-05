@@ -45,7 +45,7 @@ public class Program {
     {
         Person smallOrgChart = Person.GenerateOrgChart(2, 4);
         Person result = null;
-        for (int i = 0; i < 10000; i++) {
+        for (int i = 0; i < 100000; i++) {
             string serialized = JsonSerializer.Serialize(smallOrgChart, AppJsonSerializerContext.Default.Person);
             result = JsonSerializer.Deserialize(serialized, AppJsonSerializerContext.Default.Person);
         }

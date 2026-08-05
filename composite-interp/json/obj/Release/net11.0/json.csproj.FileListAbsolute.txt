@@ -1,0 +1,15 @@
+/home/vbrezae/Xamarin/repos/benchmarks/json/bin/Release/net11.0/json
+/home/vbrezae/Xamarin/repos/benchmarks/json/bin/Release/net11.0/json.deps.json
+/home/vbrezae/Xamarin/repos/benchmarks/json/bin/Release/net11.0/json.runtimeconfig.json
+/home/vbrezae/Xamarin/repos/benchmarks/json/bin/Release/net11.0/json.dll
+/home/vbrezae/Xamarin/repos/benchmarks/json/bin/Release/net11.0/json.pdb
+/home/vbrezae/Xamarin/repos/benchmarks/json/obj/Release/net11.0/json.GeneratedMSBuildEditorConfig.editorconfig
+/home/vbrezae/Xamarin/repos/benchmarks/json/obj/Release/net11.0/json.AssemblyInfoInputs.cache
+/home/vbrezae/Xamarin/repos/benchmarks/json/obj/Release/net11.0/json.AssemblyInfo.cs
+/home/vbrezae/Xamarin/repos/benchmarks/json/obj/Release/net11.0/json.csproj.CoreCompileInputs.cache
+/home/vbrezae/Xamarin/repos/benchmarks/json/obj/Release/net11.0/json.sourcelink.json
+/home/vbrezae/Xamarin/repos/benchmarks/json/obj/Release/net11.0/json.dll
+/home/vbrezae/Xamarin/repos/benchmarks/json/obj/Release/net11.0/refint/json.dll
+/home/vbrezae/Xamarin/repos/benchmarks/json/obj/Release/net11.0/json.pdb
+/home/vbrezae/Xamarin/repos/benchmarks/json/obj/Release/net11.0/json.genruntimeconfig.cache
+/home/vbrezae/Xamarin/repos/benchmarks/json/obj/Release/net11.0/ref/json.dll

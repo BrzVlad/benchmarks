@@ -7,6 +7,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+<!--
   <PropertyGroup>
     <UseSizeOptimizedLinq>true</UseSizeOptimizedLinq>
     <SelfContained>true</SelfContained>
@@ -18,5 +19,6 @@
     <FrameworkReference Update="Microsoft.NETCore.App" RuntimeFrameworkVersion="11.0.0-dev" />
     <KnownCrossgen2Pack Update="Microsoft.NETCore.App.Crossgen2" Crossgen2PackVersion="11.0.0-dev" />
   </ItemGroup>
+-->
 
 </Project>

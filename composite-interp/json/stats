@@ -1,0 +1,14 @@
+before
+
+time    - 14.25s
+size    - 55.2MB
+
+after
+
+time    - 18.17s
+size    - 57.5MB
+
+after-gvm
+
+time    - 14.65s
+        - 57.1MB
