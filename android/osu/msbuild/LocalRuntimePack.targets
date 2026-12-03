@@ -1,0 +1,14 @@
+<Project>
+  <!-- Imported into every project through CustomAfterMicrosoftCommonTargets when RUNTIME_PACKAGES is set.
+       Points the CoreCLR runtime pack (the unlabeled Microsoft.NETCore.App KnownFrameworkReference) at a locally
+       built version, restored from RestoreAdditionalProjectSources. -->
+  <Target Name="OsuBenchUseLocalRuntimePack"
+          BeforeTargets="ProcessFrameworkReferences"
+          Condition=" '$(OsuBenchRuntimePackVersion)' != '' and '$(TargetPlatformIdentifier)' == 'android' ">
+    <ItemGroup>
+      <KnownFrameworkReference Condition=" '%(Identity)' == 'Microsoft.NETCore.App' and '%(TargetFramework)' == 'net$(TargetFrameworkVersion.TrimStart(`v`))' ">
+        <LatestRuntimeFrameworkVersion>$(OsuBenchRuntimePackVersion)</LatestRuntimeFrameworkVersion>
+      </KnownFrameworkReference>
+    </ItemGroup>
+  </Target>
+</Project>

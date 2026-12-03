@@ -1,0 +1,4 @@
+[submodule "android/osu/osu"]
+	path = android/osu/osu
+	url = https://github.com/BrzVlad/osu.git
+	branch = android-gc-bench

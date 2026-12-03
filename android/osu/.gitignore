@@ -1,0 +1,5 @@
+artifacts/
+results/
+config.local.sh
+analyzer/bin/
+analyzer/obj/
