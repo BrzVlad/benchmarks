@@ -121,7 +121,8 @@ CaseSummary Summarize(string name, long startTs, long endTs)
         windows.Count,
         slow.Count,
         slow.Sum(s => s.DeltaMs),
-        slow.Count > 0 ? slow.Max(s => s.DeltaMs) : windows.DefaultIfEmpty().Max(w => w?.MaxMs ?? 0));
+        slow.Count > 0 ? slow.Max(s => s.DeltaMs) : windows.DefaultIfEmpty().Max(w => w?.MaxMs ?? 0),
+        TopFrames(slow, windows));
 
     GcSummary? gc = null;
     if (trace != null && ToTrace(startTs) is double traceStart && ToTrace(endTs) is double traceEnd)
@@ -139,6 +140,7 @@ CaseSummary Summarize(string name, long startTs, long endTs)
             Percentile(pauses, 0.95),
             Percentile(pauses, 0.99),
             pauses.Count > 0 ? pauses[^1] : 0,
+            Top(pauses),
             gcs.Sum(g => g.AllocatedSinceLastMb),
             slowOverlap.Count(s => s.OverlappingPauses > 0),
             slowOverlap.Sum(s => s.PauseOverlapMs));
@@ -157,7 +159,8 @@ CaseSummary Combine(List<CaseSummary> all)
         all.Sum(c => c.Fps.Windows),
         all.Sum(c => c.Fps.SlowFrames),
         all.Sum(c => c.Fps.SlowFrameMs),
-        all.Max(c => c.Fps.MaxFrameMs));
+        all.Max(c => c.Fps.MaxFrameMs),
+        Top(all.SelectMany(c => c.Fps.TopFrameMs)));
 
     GcSummary? gc = null;
     if (all.All(c => c.Gc != null) && trace != null)
@@ -182,6 +185,7 @@ CaseSummary Combine(List<CaseSummary> all)
             Percentile(pauses, 0.95),
             Percentile(pauses, 0.99),
             pauses.Count > 0 ? pauses[^1] : 0,
+            Top(pauses),
             all.Sum(c => c.Gc!.AllocatedMb),
             all.Sum(c => c.Gc!.SlowFramesOverlappingPause),
             all.Sum(c => c.Gc!.SlowFramePauseOverlapMs));
@@ -194,6 +198,13 @@ string PhaseAt(long ts) => log.Phases.LastOrDefault(p => p.Ts <= ts)?.Name ?? "s
 
 string PhaseAtTrace(double traceMs) =>
     offsetMs is double o ? log.Phases.LastOrDefault(p => log.TicksToMs(p.Ts) + o <= traceMs)?.Name ?? "startup" : "";
+
+static List<double> Top(IEnumerable<double> values) => values.OrderDescending().Take(5).ToList();
+
+// Frames over the slow threshold are logged individually; shorter ones are only known as each 500 ms window's maximum.
+// Slow frames already appear as their window's maximum, so only windows without one contribute their maximum.
+static List<double> TopFrames(List<SlowFrame> slow, List<FpsWindow> windows) =>
+    Top(slow.Select(s => s.DeltaMs).Concat(windows.Where(w => !slow.Any(s => s.Ts > w.StartTs && s.Ts <= w.Ts)).Select(w => w.MaxMs)));
 
 static double Percentile(List<double> sorted, double p) =>
     sorted.Count == 0 ? 0 : sorted[Math.Max(0, (int)Math.Ceiling(p * sorted.Count) - 1)];
@@ -221,6 +232,7 @@ static string Markdown(Report r)
 {
     var sb = new StringBuilder();
     string f(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+    string top(List<double> v) => v.Count == 0 ? "-" : string.Join(", ", v.Select(x => x.ToString("0.#", CultureInfo.InvariantCulture)));
     sb.AppendLine($"# osu! Android gameplay benchmark: {r.Result ?? "NO RESULT"}");
     sb.AppendLine();
     foreach (var key in new[] { "runtime", "corelib", "mono_android", "device", "android_api", "gc_server", "gc_latency_mode", "frame_sync" })
@@ -233,13 +245,13 @@ static string Markdown(Report r)
     sb.AppendLine();
     sb.AppendLine("Frame timing is the interval between draw-loop iterations (logcat). Pauses are runtime suspensions (SuspendEE start to RestartEE end) from the trace.");
     sb.AppendLine();
-    sb.AppendLine("| ruleset | s | avg FPS | min 500ms FPS | p5 500ms FPS | frames >30ms | max frame ms | GCs | pause total ms | pause % | pause p50 | p95 | p99 | max | slow frames w/ pause |");
+    sb.AppendLine("| ruleset | s | avg FPS | min 500ms FPS | p5 500ms FPS | frames >30ms | longest 5 frames ms | GCs | pause total ms | pause % | pause p50 | p95 | p99 | longest 5 pauses ms | slow frames w/ pause |");
     sb.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     foreach (var c in r.Cases.Append(r.Total).OfType<CaseSummary>())
     {
         var g = c.Gc;
-        sb.AppendLine($"| {c.Name} | {f(c.Seconds)} | {f(c.Fps.AverageFps)} | {f(c.Fps.MinWindowFps)} | {f(c.Fps.P5WindowFps)} | {c.Fps.SlowFrames} | {f(c.Fps.MaxFrameMs)} | "
-                      + (g == null ? "- | - | - | - | - | - | - | - |" : $"{g.Collections} | {f(g.PauseTotalMs)} | {f(g.PausePercent)} | {f(g.PauseP50Ms)} | {f(g.PauseP95Ms)} | {f(g.PauseP99Ms)} | {f(g.PauseMaxMs)} | {g.SlowFramesOverlappingPause}/{c.Fps.SlowFrames} |"));
+        sb.AppendLine($"| {c.Name} | {f(c.Seconds)} | {f(c.Fps.AverageFps)} | {f(c.Fps.MinWindowFps)} | {f(c.Fps.P5WindowFps)} | {c.Fps.SlowFrames} | {top(c.Fps.TopFrameMs)} | "
+                      + (g == null ? "- | - | - | - | - | - | - | - |" : $"{g.Collections} | {f(g.PauseTotalMs)} | {f(g.PausePercent)} | {f(g.PauseP50Ms)} | {f(g.PauseP95Ms)} | {f(g.PauseP99Ms)} | {top(g.TopPauseMs)} | {g.SlowFramesOverlappingPause}/{c.Fps.SlowFrames} |"));
     }
     if (r.Total?.Gc is GcSummary tg)
         sb.AppendLine().AppendLine("GCs by kind (measured): " + string.Join(", ", tg.CollectionsByKind.Select(k => $"{k.Key}={k.Value}")));
@@ -250,9 +262,9 @@ sealed record Phase(string Name, long Ts);
 sealed record FpsWindow(long Ts, long StartTs, int Frames, double WindowMs, double Fps, double MaxMs);
 sealed record SlowFrame(long Ts, double DeltaMs);
 sealed record SlowFrameRow(long Ts, string Phase, double DeltaMs, double? TraceEndMs, int OverlappingPauses, double PauseOverlapMs, string GcNumbers);
-sealed record FpsSummary(double AverageFps, double MinWindowFps, double P5WindowFps, int Windows, int SlowFrames, double SlowFrameMs, double MaxFrameMs);
+sealed record FpsSummary(double AverageFps, double MinWindowFps, double P5WindowFps, int Windows, int SlowFrames, double SlowFrameMs, double MaxFrameMs, List<double> TopFrameMs);
 sealed record GcSummary(int Collections, Dictionary<string, int> CollectionsByKind, int Pauses, double PauseTotalMs, double PausePercent,
-                        double PauseP50Ms, double PauseP95Ms, double PauseP99Ms, double PauseMaxMs, double AllocatedMb,
+                        double PauseP50Ms, double PauseP95Ms, double PauseP99Ms, double PauseMaxMs, List<double> TopPauseMs, double AllocatedMb,
                         int SlowFramesOverlappingPause, double SlowFramePauseOverlapMs);
 sealed record CaseSummary(string Name, double Seconds, FpsSummary Fps, GcSummary? Gc);
 // Deviation of each marker from the median logcat-to-trace clock offset.
