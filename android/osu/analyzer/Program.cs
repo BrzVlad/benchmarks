@@ -1,4 +1,5 @@
 // Combines OSUBENCH logcat lines (frame timing) with an EventPipe trace (GC events) into a summary.
+// Without a trace, Mono's logcat GC log (debug.mono.log mono_log_level=debug,mono_log_mask=gc) is used when present.
 //
 // Usage: OsuBenchAnalyzer --logcat <logcat.txt> --out <dir> [--trace <trace.nettrace>]
 
@@ -26,7 +27,9 @@ if (log.Frequency == 0)
     return 1;
 }
 
-GcTrace? trace = options.TryGetValue("trace", out var tracePath) ? GcTrace.Load(tracePath) : null;
+GcTrace? trace = options.TryGetValue("trace", out var tracePath) ? GcTrace.Load(tracePath) : GcTrace.LoadMonoLogcat(logcatPath);
+if (trace != null && tracePath == null)
+    tracePath = logcatPath;
 
 // Maps a Stopwatch timestamp from logcat onto the trace's relative-milliseconds timeline.
 double? offsetMs = null;
@@ -81,7 +84,7 @@ if (cases.Count > 0)
 var report = new Report(
     log.Result,
     log.Info,
-    trace == null ? null : new TraceInfo(tracePath!, trace.EventsLost, trace.Markers.Count, offsetMs, offsetSpreadMs, markerOffsets, trace.Gcs.Count, trace.Pauses.Count),
+    trace == null ? null : new TraceInfo(trace.Source, tracePath!, trace.EventsLost, trace.Markers.Count, offsetMs, offsetSpreadMs, markerOffsets, trace.Gcs.Count, trace.Pauses.Count),
     cases,
     total,
     log.Cases);
@@ -238,12 +241,16 @@ static string Markdown(Report r)
     foreach (var key in new[] { "runtime", "corelib", "mono_android", "device", "android_api", "gc_server", "gc_latency_mode", "frame_sync" })
         if (r.Info.TryGetValue(key, out var value))
             sb.AppendLine($"- {key}: {value}");
-    if (r.Trace is TraceInfo t)
+    if (r.Trace is TraceInfo { Source: "mono-logcat" } mt)
+        sb.AppendLine($"- gc data: Mono logcat GC log, {mt.Collections} GCs, {mt.Pauses} pauses, {mt.Markers} markers (alignment spread {f(mt.OffsetSpreadMs ?? 0)} ms)");
+    else if (r.Trace is TraceInfo t)
         sb.AppendLine($"- trace: {t.Collections} GCs, {t.Pauses} suspensions, {t.EventsLost} events lost, {t.Markers} markers (alignment spread {f(t.OffsetSpreadMs ?? 0)} ms)");
     else
         sb.AppendLine("- trace: not collected");
     sb.AppendLine();
-    sb.AppendLine("Frame timing is the interval between draw-loop iterations (logcat). Pauses are runtime suspensions (SuspendEE start to RestartEE end) from the trace.");
+    sb.AppendLine(r.Trace?.Source == "mono-logcat"
+        ? "Frame timing is the interval between draw-loop iterations (logcat). Pauses are the stop-the-world times SGen logs for each GC_MINOR, GC_MAJOR and GC_MAJOR_CONCURRENT_FINISH; each pause is placed to end at its log line's timestamp (1 ms resolution)."
+        : "Frame timing is the interval between draw-loop iterations (logcat). Pauses are runtime suspensions (SuspendEE start to RestartEE end) from the trace.");
     sb.AppendLine();
     sb.AppendLine("| ruleset | s | avg FPS | min 500ms FPS | p5 500ms FPS | frames >30ms | longest 5 frames ms | GCs | pause total ms | pause % | pause p50 | p95 | p99 | longest 5 pauses ms | slow frames w/ pause |");
     sb.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
@@ -269,7 +276,7 @@ sealed record GcSummary(int Collections, Dictionary<string, int> CollectionsByKi
 sealed record CaseSummary(string Name, double Seconds, FpsSummary Fps, GcSummary? Gc);
 // Deviation of each marker from the median logcat-to-trace clock offset.
 sealed record MarkerOffset(string Name, double DeviationMs);
-sealed record TraceInfo(string Path, long EventsLost, int Markers, double? OffsetMs, double? OffsetSpreadMs, List<MarkerOffset> MarkerDeviations, int Collections, int Pauses);
+sealed record TraceInfo(string Source, string Path, long EventsLost, int Markers, double? OffsetMs, double? OffsetSpreadMs, List<MarkerOffset> MarkerDeviations, int Collections, int Pauses);
 sealed record Report(string? Result, Dictionary<string, string> Info, TraceInfo? Trace, List<CaseSummary> Cases, CaseSummary? Total, List<string> AppCases);
 
 sealed class BenchLog
@@ -343,6 +350,7 @@ sealed record Pause(double StartMs, double EndMs, double SuspendMs, string Reaso
 
 sealed class GcTrace
 {
+    public string Source = "eventpipe";
     public readonly List<Marker> Markers = new();
     public readonly List<Gc> Gcs = new();
     public readonly List<Pause> Pauses = new();
@@ -400,5 +408,58 @@ sealed class GcTrace
         result.EventsLost = source.EventsLost;
         result.Gcs.Sort((a, b) => a.StartMs.CompareTo(b.StartMs));
         return result;
+    }
+
+    private static readonly Regex logcatTime = new(@"^(?<t>\d\d-\d\d \d\d:\d\d:\d\d\.\d{3})\s", RegexOptions.Compiled);
+    private static readonly Regex monoGc = new(@"\bMono\s*: (?<kind>GC_MINOR|GC_MAJOR|GC_MAJOR_CONCURRENT_FINISH): \((?<reason>[^)]*)\) time (?<time>[\d.]+)ms, stw (?<stw>[\d.]+)ms(?<rest>.*)$", RegexOptions.Compiled);
+    private static readonly Regex osuPhase = new(@"\bOSUBENCH\s*: PHASE ts=(?<ts>\d+) name=(?<name>\S+)", RegexOptions.Compiled);
+    private static readonly Regex kib = new(@"(?<k>promoted|in use:) (?<v>\d+)K", RegexOptions.Compiled);
+
+    // Builds a GC timeline from SGen's per-collection log lines. Times are logcat milliseconds since the first line;
+    // OSUBENCH PHASE lines act as the markers that align the frame log's Stopwatch timestamps with that timeline.
+    public static GcTrace? LoadMonoLogcat(string path)
+    {
+        var result = new GcTrace { Source = "mono-logcat" };
+        DateTime? origin = null;
+        foreach (string raw in File.ReadLines(path))
+        {
+            string line = raw.TrimEnd('\r');
+            var tm = logcatTime.Match(line);
+            if (!tm.Success)
+                continue;
+
+            var time = DateTime.ParseExact(tm.Groups["t"].Value, "MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture);
+            origin ??= time;
+            if (time < origin)
+                time = time.AddYears(1);
+            double ms = (time - origin.Value).TotalMilliseconds;
+
+            if (osuPhase.Match(line) is { Success: true } pm)
+            {
+                result.Markers.Add(new Marker(pm.Groups["name"].Value, long.Parse(pm.Groups["ts"].Value, CultureInfo.InvariantCulture), ms));
+                continue;
+            }
+
+            var m = monoGc.Match(line);
+            if (!m.Success)
+                continue;
+
+            double D(string g) => double.Parse(m.Groups[g].Value, CultureInfo.InvariantCulture);
+            double stw = D("stw");
+            string kind = m.Groups["kind"].Value switch
+            {
+                "GC_MINOR" => "Minor",
+                "GC_MAJOR" => "Major",
+                _ => "MajorConcurrent",
+            };
+            var sizes = kib.Matches(m.Groups["rest"].Value).ToList();
+            double promotedMb = sizes.Where(x => x.Groups["k"].Value == "promoted").Sum(x => double.Parse(x.Groups["v"].Value, CultureInfo.InvariantCulture)) / 1024;
+            double inUseMb = sizes.Where(x => x.Groups["k"].Value == "in use:").Sum(x => double.Parse(x.Groups["v"].Value, CultureInfo.InvariantCulture)) / 1024;
+            int number = result.Gcs.Count + 1;
+            result.Gcs.Add(new Gc(number, ms - stw, kind == "Minor" ? 0 : 2, kind, m.Groups["reason"].Value, D("time"), stw, 0, 0, inUseMb, promotedMb, 0));
+            result.Pauses.Add(new Pause(ms - stw, ms, 0, m.Groups["reason"].Value, new List<int> { number }));
+        }
+
+        return result.Gcs.Count > 0 ? result : null;
     }
 }

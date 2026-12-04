@@ -33,6 +33,19 @@ tfm=${TARGET_FRAMEWORK:-net${sdk_major}.0-android}
 tfm_major=${tfm#net}
 tfm_major=${tfm_major%%.*}
 
+case "$RUNTIME" in
+    coreclr) ;;
+    mono)
+        # Mono GC data comes from its logcat GC log; EventPipe tracing is CoreCLR-only in this harness.
+        TRACE=0
+        if [[ -n "$RUNTIME_PACKAGES" ]]; then
+            echo "RUNTIME_PACKAGES is only supported with RUNTIME=coreclr." >&2
+            exit 1
+        fi
+        ;;
+    *) echo "RUNTIME must be coreclr or mono, got '$RUNTIME'." >&2; exit 1 ;;
+esac
+
 props=(
     -c "$CONFIGURATION"
     -p:AndroidTestTargetFramework="$tfm"
@@ -42,6 +55,8 @@ props=(
     -p:EventSourceSupport=true
     -p:MetricsSupport=true
 )
+# The .NET 11 SDK rejects Mono for mobile unless this (internal) check is disabled.
+[[ "$RUNTIME" == mono ]] && props+=(-p:UseMonoRuntime=true -p:_DisableCheckForUnsupportedMonoMobileRuntime=true)
 
 if [[ "$TRACE" == 1 ]]; then
     props+=(
@@ -81,7 +96,7 @@ if [[ -n "$RUNTIME_PACKAGES" ]]; then
 fi
 
 # Switching SDK, runtime pack or diagnostics settings must not reuse the previous APK's intermediate state.
-stamp="sdk=$sdk_version tfm=$tfm android=${ANDROID_REPO} runtime=${RUNTIME_PACKAGES}@${runtime_pack_version} trace=$TRACE config=$CONFIGURATION"
+stamp="sdk=$sdk_version tfm=$tfm android=${ANDROID_REPO} runtime=${RUNTIME_PACKAGES}@${runtime_pack_version} trace=$TRACE config=$CONFIGURATION runtime_flavor=$RUNTIME"
 stamp_file="$osu/osu.Game.Tests.Android/obj/osubench.stamp"
 if [[ ! -f "$stamp_file" || "$(cat "$stamp_file")" != "$stamp" ]]; then
     echo "Build configuration changed; cleaning osu.Game.Tests.Android bin/obj."
@@ -89,7 +104,7 @@ if [[ ! -f "$stamp_file" || "$(cat "$stamp_file")" != "$stamp" ]]; then
 fi
 
 mkdir -p "$here/artifacts"
-echo "Building with SDK $sdk_version, $tfm, runtime pack ${runtime_pack_version:-stock}, trace=$TRACE"
+echo "Building $RUNTIME with SDK $sdk_version, $tfm, runtime pack ${runtime_pack_version:-stock}, trace=$TRACE"
 (cd "$osu" && "${dotnet[@]}" build "$project" "${props[@]}" -nologo -clp:NoSummary -bl:"$here/artifacts/build.binlog")
 mkdir -p "$(dirname "$stamp_file")"
 echo "$stamp" > "$stamp_file"
@@ -99,7 +114,7 @@ rm -rf "$out"
 mkdir -p "$out"
 cp "$apk" "$out/"
 
-resolved_pack=$(grep -o 'microsoft.netcore.app.runtime.android-arm64/[^/]*' "$osu/osu.Game.Tests.Android/obj/project.nuget.cache" | head -n 1 | cut -d/ -f2 || true)
+resolved_pack=$(grep -o 'microsoft.netcore.app.runtime.\(mono.\)\{0,1\}android-arm64/[^/]*' "$osu/osu.Game.Tests.Android/obj/project.nuget.cache" | head -n 1 | cut -d/ -f2 || true)
 commit_of() { [[ -n "$1" ]] && git -C "$1" rev-parse --short HEAD 2>/dev/null || echo ""; }
 
 {
@@ -107,6 +122,7 @@ commit_of() { [[ -n "$1" ]] && git -C "$1" rev-parse --short HEAD 2>/dev/null ||
     echo "sdk=$sdk_version"
     echo "target_framework=$tfm"
     echo "configuration=$CONFIGURATION"
+    echo "runtime=$RUNTIME"
     echo "trace=$TRACE"
     echo "diagnostic_port=$DIAGNOSTIC_PORT"
     echo "osu_commit=$(commit_of "$osu")"
@@ -116,7 +132,9 @@ commit_of() { [[ -n "$1" ]] && git -C "$1" rev-parse --short HEAD 2>/dev/null ||
     echo "runtime_packages_commit=$(commit_of "$RUNTIME_PACKAGES")"
     echo "runtime_pack_requested=${runtime_pack_version:-stock}"
     echo "runtime_pack_resolved=$resolved_pack"
-    echo "libcoreclr_sha256=$(unzip -p "$out/osu.Game.Tests.Android-Signed.apk" lib/arm64-v8a/libcoreclr.so | shasum -a 256 | cut -d' ' -f1)"
+    runtime_lib=libcoreclr.so
+    [[ "$RUNTIME" == mono ]] && runtime_lib=libmonosgen-2.0.so
+    echo "${runtime_lib%%.so}_sha256=$(unzip -p "$out/osu.Game.Tests.Android-Signed.apk" "lib/arm64-v8a/$runtime_lib" | shasum -a 256 | cut -d' ' -f1)"
 } > "$out/build-info.txt"
 
 lower() { tr '[:upper:]' '[:lower:]' <<< "$1"; }

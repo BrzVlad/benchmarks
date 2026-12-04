@@ -10,6 +10,9 @@
 # `./build.sh clr+libs+packs -os android -arch arm64 -c Release`.
 : "${RUNTIME_PACKAGES:=}"
 
+# coreclr, or mono (UseMonoRuntime=true; no EventPipe trace, GC data comes from Mono's logcat GC log instead).
+: "${RUNTIME:=coreclr}"
+
 # Target framework of the test APK. Empty selects net<SDK major>.0-android.
 : "${TARGET_FRAMEWORK:=}"
 : "${CONFIGURATION:=Release}"

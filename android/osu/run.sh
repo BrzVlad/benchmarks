@@ -17,6 +17,7 @@ if [[ ! -f "$apk" ]]; then
 fi
 apk_trace=$(sed -n 's/^trace=//p' "$apk_dir/build-info.txt")
 port=$(sed -n 's/^diagnostic_port=//p' "$apk_dir/build-info.txt")
+apk_runtime=$(sed -n 's/^runtime=//p' "$apk_dir/build-info.txt")
 
 if ! [[ "$MEASURE_SECONDS" =~ ^[0-9]+$ && "$WARMUP_SECONDS" =~ ^[0-9]+$ && "$RUNS" =~ ^[0-9]+$ ]] \
     || (( MEASURE_SECONDS < 4 || MEASURE_SECONDS > 600 || WARMUP_SECONDS > 30 || RUNS < 1 )); then
@@ -59,8 +60,12 @@ cleanup() {
     stop_background
     "${adb[@]}" shell am force-stop "$package" > /dev/null 2>&1 || true
     [[ "$apk_trace" == 1 ]] && "${adb[@]}" reverse --remove "tcp:$port" > /dev/null 2>&1 || true
+    [[ "$apk_runtime" == mono ]] && "${adb[@]}" shell setprop debug.mono.log "''" > /dev/null 2>&1 || true
 }
 trap cleanup EXIT
+
+# Mono reports every collection (with its stop-the-world time) to logcat at debug level for the gc mask.
+[[ "$apk_runtime" == mono ]] && "${adb[@]}" shell setprop debug.mono.log mono_log_level=debug,mono_log_mask=gc
 
 run_once() {
     local dir=$1 status=1 trace_pid="" trace_args=() started=$SECONDS
