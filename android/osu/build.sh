@@ -91,8 +91,17 @@ if [[ -n "$RUNTIME_PACKAGES" ]]; then
     props+=(
         -p:CustomAfterMicrosoftCommonTargets="$here/msbuild/LocalRuntimePack.targets"
         -p:OsuBenchRuntimePackVersion="$runtime_pack_version"
-        -p:RestoreAdditionalProjectSources="$RUNTIME_PACKAGES"
     )
+fi
+
+# Local dotnet/android SDKs pin a runtime pack that is often only published on the
+# matching dotnet<major> feed, which osu's NuGet sources don't include.
+extra_sources=()
+[[ -n "$RUNTIME_PACKAGES" ]] && extra_sources+=("$RUNTIME_PACKAGES")
+[[ -n "$ANDROID_REPO" ]] && extra_sources+=("https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet${sdk_version%%.*}/nuget/v3/index.json")
+if ((${#extra_sources[@]})); then
+    joined=$(printf '%s%%3B' "${extra_sources[@]}")
+    props+=("-p:RestoreAdditionalProjectSources=${joined%\%3B}")
 fi
 
 # Switching SDK, runtime pack or diagnostics settings must not reuse the previous APK's intermediate state.
