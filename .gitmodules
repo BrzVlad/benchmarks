@@ -2,3 +2,7 @@
 	path = android/osu/osu
 	url = https://github.com/BrzVlad/osu.git
 	branch = android-gc-bench
+[submodule "android/gnollhack/GnollHack"]
+	path = android/gnollhack/GnollHack
+	url = https://github.com/BrzVlad/GnollHack.git
+	branch = android-gc-bench
